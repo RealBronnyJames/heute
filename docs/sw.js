@@ -1,18 +1,16 @@
-// Zeigt sofort die gespeicherte Fassung und holt Neues im Hintergrund für den nächsten Start.
-const CACHE = 'heute-app';
-const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+// Jede Fassung liegt vollständig in einem eigenen Speicher. So mischen sich alte und neue Dateien nie.
+const VERSION = '20c4dd81e6'; // wird von "npm run build" gesetzt
+const CACHE = `heute-${VERSION}`;
+const FILES = ['./', 'app/style.css', 'app/app.js', 'app/store.js', 'app/ui.js', 'app/logic.js', 'app/stats.js', 'app/plan.js', 'app/journey.js', 'app/focus.js', 'app/today.js', 'app/goals.js', 'app/calendar.js', 'app/settings.js', 'app/share.js', 'app/sync.js', 'app/widget.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('heute-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || !url.href.startsWith(self.registration.scope)) return;
   const key = e.request.mode === 'navigate' ? self.registration.scope : e.request.url;
-  const fresh = fetch(key, { cache: 'no-cache' }).then(async (res) => {
-    if (res.ok) await (await caches.open(CACHE)).put(key, res.clone());
-    return res;
-  });
-  e.waitUntil(fresh.catch(() => {}));
-  e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((hit) => hit ?? fresh));
+  e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((hit) => hit ?? fetch(e.request)));
 });
