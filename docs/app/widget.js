@@ -155,7 +155,7 @@ const MAX_PRIO = 3;
 const MAX_GOALS = 3;
 const COLORS = ['blue', 'orange', 'green', 'purple', 'pink', 'teal'];
 const GOAL_ICONS = ['goals', 'sport', 'book', 'money', 'heart', 'moon', 'leaf', 'pencil', 'music', 'work', 'star', 'home'];
-const MOTIFS = ['mountain', 'tree', 'island', 'city', 'route'];
+const MOTIFS = ['mountain', 'island', 'rocket', 'tree', 'egg', 'city', 'sea', 'truck', 'band'];
 const SWITCHES = { energy: true, journeys: true, awards: true, challenges: true, reviews: true, memories: false };
 
 const emptyState = () => ({
@@ -337,10 +337,12 @@ const parseState = (input) => {
   const map = (x, f) => (x != null && (typeof x !== 'object' || Array.isArray(x)) ? fail() : Object.fromEntries(Object.entries(x ?? {}).map(([k, v]) => f(k, v))));
   const pick = (x, list, other) => (list.includes(x) ? x : other);
 
+  // Aus der früheren «Reiseroute» wird die Rakete.
+  const motif = (m) => (m === 'route' ? 'rocket' : pick(m, MOTIFS, MOTIFS[0]));
   const goals = must(raw.goals).map((g) => ({
     id: id(g.id), name: str(g.name), why: str(g.why), color: pick(g.color, COLORS, COLORS[0]), icon: pick(g.icon, GOAL_ICONS, GOAL_ICONS[0]),
     message: str(g.message), msgDay: opt(g.msgDay, day),
-    journey: g.journey ? { motif: pick(g.journey.motif, MOTIFS, MOTIFS[0]), from: opt(g.journey.from, day), place: str(g.journey.place) } : null,
+    journey: g.journey ? { motif: motif(g.journey.motif), from: opt(g.journey.from, day), place: str(g.journey.place), days: opt(g.journey.days, (x) => (Number.isInteger(x) && x >= 1 && x <= 730 ? x : fail())), seen: Number.isInteger(g.journey.seen) && g.journey.seen > 0 ? g.journey.seen : 0 } : null,
   }));
   if (goals.length > MAX_GOALS) fail();
   const goal = (x) => (goals.some((g) => g.id === x) ? x : null);
@@ -368,7 +370,7 @@ const parseState = (input) => {
   }));
   const flows = arr(raw.flows).map((f) => ({ id: id(f.id), name: str(f.name), when: pick(f.when, ['morning', 'evening', ''], ''), ids: arr(f.ids).map(id).filter(known) }));
   const templates = arr(raw.templates).map((t) => ({ id: id(t.id), text: str(t.text), dur: mins(t.dur) }));
-  const trips = arr(raw.trips).map((t) => ({ id: id(t.id), name: str(t.name), motif: pick(t.motif, MOTIFS, MOTIFS[0]), place: str(t.place), to: day(t.to) }));
+  const trips = arr(raw.trips).map((t) => ({ id: id(t.id), name: str(t.name), motif: motif(t.motif), place: str(t.place), to: day(t.to) }));
   const ids = [...goals, ...routines, ...todos, ...flows, ...templates, ...sessions, ...trips].map((x) => x.id);
   if (new Set(ids).size !== ids.length) fail();
   const n = (x) => (Number.isFinite(x) && x >= 0 ? x : fail());
@@ -393,6 +395,42 @@ const parseState = (input) => {
 
 /* ---------- Widget ---------- */
 /** Nur was das Widget braucht: keine Notizen, Begründungen, Nachrichten, Statistiken oder alten To-dos. */
+const FILLER = /^(bitte|noch|unbedingt|endlich|dann|auch|einfach|mal)$/i, ARTICLE = /^(der|die|das|den|dem|des|eine?|einen|einem|einer|meine?|meinen|meinem|meiner)$/i;
+const DANGLING = /^(&|und|oder|für|mit|von|vom|zu|zum|zur|im|in|ins|am|an|auf|bei|beim|bis|nach|vor|über|unter|aus|wegen|ohne|um)$/i;
+const ABBR = { und: '&', Minuten: 'Min.', Minute: 'Min.', Stunden: 'Std.', Stunde: 'Std.', Januar: 'Jan.', Februar: 'Feb.', August: 'Aug.', September: 'Sept.', Oktober: 'Okt.', November: 'Nov.', Dezember: 'Dez.' };
+/** Kürzt einen Namen für die Widgets auf höchstens max Zeichen: zuerst Nebensächliches weg, dann an einer Wortgrenze kürzen. */
+function brief(text, max = 30) {
+  const s = shorten(text, max), first = text.trim()[0] ?? '';
+  return /[A-ZÄÖÜ]/.test(first) ? s[0].toUpperCase() + s.slice(1) : s;
+}
+function shorten(text, max) {
+  const len = (x) => [...x].length;
+  let s = text.trim().replace(/\s+/g, ' ');
+  if (len(s) <= max) return s;
+  s = s.replace(/ ?\([^)]*\)/g, '').trim() || s;
+  // Das letzte Wort und Zahlen wie «3 mal» bleiben immer stehen.
+  const without = (re) => s.split(' ').filter((w, i, all) => i === all.length - 1 || !re.test(w) || /^\d+$/.test(all[i - 1] ?? '')).join(' ');
+  for (const step of [() => without(FILLER), () => without(ARTICLE), () => s.split(' ').map((w) => (Object.hasOwn(ABBR, w) ? ABBR[w] : w)).join(' ')]) {
+    if (len(s) <= max) return s;
+    s = step();
+  }
+  if (len(s) <= max) return s;
+  const words = s.split(' '), last = words[words.length - 1];
+  const head = (room) => {
+    const out = [];
+    for (const w of words) { if (len([...out, w].join(' ')) > room) break; out.push(w); }
+    while (out.length > 1 && DANGLING.test(out[out.length - 1])) out.pop();
+    const a = out.join(' ').replace(/[,;:–-]+$/, '');
+    // Folgt ein sehr langes Wort, bliebe sonst fast nichts übrig: dann mitten im Wort kürzen.
+    return len(a) < room * 0.4 ? { a: [...s].slice(0, room).join('').trim(), cut: true } : { a };
+  };
+  // Im Deutschen steht die Tätigkeit oft am Schluss: «Geschenk … besorgen».
+  if (words.length > 2 && len(last) <= max / 2 && /^[a-zäöü]+(en|ern|eln)$/.test(last)) {
+    const { a, cut } = head(max - len(last) - 3);
+    return `${a}${cut ? '' : ' '}… ${last}`;
+  }
+  return `${head(max - 1).a}…`;
+}
 const widgetView = (s, today) => ({
   v: 2,
   goals: s.goals.map((g) => ({ id: g.id, name: '', color: g.color })),
@@ -423,6 +461,9 @@ const UI = {
   bg: dyn('#ffffff', '#1c1c1e'), text: dyn('#000000', '#ffffff'), text2: dyn('#636368', '#a1a1a8'), track: dyn('#e5e5ea', '#3a3a3c'),
   blue: dyn('#007aff', '#0a84ff'), orange: dyn('#f08300', '#ff9f0a'), green: dyn('#28a745', '#30d158'), purple: dyn('#8944d6', '#bf5af2'), pink: dyn('#e0245e', '#ff375f'), teal: dyn('#0a8fa8', '#40c8e0'), gray: dyn('#8e8e93', '#8e8e93'),
 };
+const SPACE = { bg: new Color('#05070f'), text: new Color('#ffffff'), text2: new Color('#d6cfc4') };
+// Dunkles Rauchglas: lässt das Bild durchscheinen und den weissen Rand leuchten.
+const GLASS = '#141118';
 const uuidBytes = () => UUID.string().replace(/-/g, '').match(/../g).map((h) => parseInt(h, 16));
 // Bytes 6 bis 9 einer UUID sind teilweise fest, deshalb werden sie ausgelassen.
 const nonce = () => { const b = uuidBytes(); return Uint8Array.from([...b.slice(0, 6), ...b.slice(10, 16)]); };
@@ -445,11 +486,12 @@ function loadLocal() {
 }
 const saveLocal = (l) => fm.writeString(FILE, JSON.stringify(l));
 
-async function refresh(cfg, local) {
+async function refresh(cfg, local, quick) {
   let error = null;
   let data = null;
   const store = remote(cfg, http, nonce);
-  try {
+  // Beim Umschalten der Ansicht zählt Tempo, nicht der neueste Stand.
+  if (!quick || !local.box) try {
     const got = await store.read('app');
     if (got) { local.box = got.box; data = got.data; }
   } catch (e) { error = e; }
@@ -457,7 +499,7 @@ async function refresh(cfg, local) {
   if (data) local.ops = local.ops.filter((o) => !data.applied.includes(o.op));
   saveLocal(local);
   const ids = local.ops.map((o) => o.op).join();
-  if (ids !== local.sent && !(error && error.status === 401)) try {
+  if (!quick && ids !== local.sent && !(error && error.status === 401)) try {
     local.sha = await store.write('haken', { ops: local.ops }, local.sha);
     local.sent = ids;
     saveLocal(local);
@@ -465,6 +507,63 @@ async function refresh(cfg, local) {
   const state = data && parseState(data);
   if (state) applyOps(state, local.ops);
   return { state, error };
+}
+const ownFile = (family) => fm.joinPath(fm.libraryDirectory(), `heute-eigen-${family}.jpg`);
+const SIZES = { small: [158, 158], medium: [338, 158], large: [338, 354] };
+/** Eigenes Bild aus Fotos, zugeschnitten und auf Wunsch abgedunkelt. Es bleibt auf dem iPhone. */
+async function chooseBackground() {
+  let photo;
+  try { photo = await Photos.fromLibrary(); } catch (e) { return; }
+  if (!photo) return;
+  const part = await ask('Ausschnitt', 'Das Widget ist breiter als die meisten Fotos. Welcher Teil des Bildes soll zu sehen sein?', ['Mitte', 'Oben', 'Unten'], 'Abbrechen');
+  if (part === -1) return;
+  const dark = await ask('Abdunkeln', 'Auf hellen Bildern ist die weisse Schrift sonst schlecht lesbar.', ['Bild ist schon dunkel', 'Abdunkeln'], 'Abbrechen');
+  if (dark === -1) return;
+  for (const family of Object.keys(SIZES)) {
+    const [w, h] = SIZES[family].map((x) => x * 2);
+    const k = Math.max(w / photo.size.width, h / photo.size.height);
+    const pw = photo.size.width * k, ph = photo.size.height * k;
+    const c = new DrawContext();
+    c.size = new Size(w, h);
+    c.opaque = true;
+    c.respectScreenScale = false;
+    c.drawImageInRect(photo, new Rect((w - pw) / 2, (h - ph) * [0.5, 0, 1][part], pw, ph));
+    if (dark) { c.setFillColor(new Color('#000000', 0.4)); c.fillRect(new Rect(0, 0, w, h)); }
+    fm.writeImage(ownFile(family), c.getImage());
+  }
+}
+/** Nachtbild von der eigenen App-Seite, danach vom Gerät. Ohne Netz und ohne Bild bleibt der Hintergrund dunkel. */
+async function backdrop(cfg, family) {
+  if (fm.fileExists(ownFile(family))) try { return fm.readImage(ownFile(family)); } catch (e) { /* dann das Nachtbild */ }
+  const name = `nacht-${family}.jpg`;
+  const file = fm.joinPath(fm.libraryDirectory(), `heute-2-${name}`);
+  try {
+    if (fm.fileExists(file)) return fm.readImage(file);
+    const r = new Request(`https://${cfg.repo.split('/')[0]}.github.io/heute/app/bild/${name}`);
+    r.timeoutInterval = 8;
+    const img = await r.loadImage();
+    if (r.response.statusCode !== 200) return null;
+    fm.writeImage(file, img);
+    return img;
+  } catch (e) { return null; }
+}
+const stateFile = (name) => fm.joinPath(fm.libraryDirectory(), `heute-${name}.json`);
+const readState = (name) => { try { return JSON.parse(fm.readString(stateFile(name))); } catch (e) { return null; } };
+const writeState = (name, x) => { try { fm.writeString(stateFile(name), JSON.stringify(x)); } catch (e) { /* nur die Anzeige */ } };
+/** Welches offene To-do vorne steht. step: um so viele Plätze weiterdrehen. */
+function nextIndex(name, ids, step = 1) {
+  const last = readState(name);
+  const at = last ? ids.indexOf(last.id) : -1;
+  // Wurde das letzte abgehakt, steht sein Nachfolger jetzt an derselben Stelle.
+  const i = (at >= 0 ? at + step : last ? last.i : 0) % ids.length;
+  writeState(name, { id: ids[i], i });
+  return i;
+}
+/** Angetippte Liste bleibt 10 Minuten offen, danach kommt wieder das Karussell. */
+function openList(view, family) {
+  if (view) writeState(`ansicht-${family}`, { list: view === 'liste' ? Date.now() : 0 });
+  const v = readState(`ansicht-${family}`);
+  return !!v && Date.now() - v.list < 10 * 60000;
 }
 /** id: "todo|<id>|<Tag>|1" */
 function tick(local, action) {
@@ -493,35 +592,202 @@ function ring(box, view, size, accessory) {
   r.centerAlignContent();
   label(r, text, Math.round(size * 0.36), accessory ? null : UI.text, true);
 }
-function row(box, x, state, day, tappable) {
-  const s = box.addStack();
-  s.layoutHorizontally();
+function row(box, x, state, day, tappable, small) {
+  const line = box.addStack();
+  line.centerAlignContent();
+  // Nur Kreis und Text haken ab; der Rest der Zeile gehört zur Fläche dahinter.
+  const s = line.addStack();
   s.centerAlignContent();
-  const color = x.kind === 'todo' ? 'gray' : ((state.goals.find((g) => g.id === x.item.goalId) || {}).color || 'blue');
   const sym = SFSymbol.named(x.done ? 'checkmark.circle.fill' : 'circle');
   sym.applyFont(Font.systemFont(20));
   const img = s.addImage(sym.image);
   img.imageSize = new Size(21, 21);
-  img.tintColor = x.done ? UI[color] : UI.text2;
+  img.tintColor = SPACE.text;
   s.addSpacer(8);
   const name = x.kind === 'todo' ? x.item.text : x.item.name;
-  label(s, name, 15, x.done ? UI.text2 : UI.text, x.prio && !x.done);
-  s.addSpacer();
+  const short = brief(name), two = small && widthOf(short, 15) > 98;
+  // Im kleinen Widget selbst umbrechen, damit nichts über den Rand läuft.
+  const { size, lines } = two ? fit(short, 12, 9, 99, () => 2) : { size: 15, lines: [short] };
+  const t = label(s, lines.join('\n'), size, x.done ? SPACE.text2 : SPACE.text, x.prio && !x.done);
+  t.lineLimit = two ? 2 : 1;
+  t.minimumScaleFactor = 0.8;
+  line.addSpacer();
   const id = [x.kind, x.item.id, day, x.done ? 0 : 1].join('|');
   if (typeof s.setAction === 'function') s.setAction(`${name} ${x.done ? 'wieder öffnen' : 'erledigt'}`, { id });
   else if (tappable) s.url = `scriptable:///run/${encodeURIComponent(Script.name())}?tick=${encodeURIComponent(id)}`;
 }
-function build(family, { state, error, paired }) {
+const WIDE = 'mwMWÄÖÜ@%', SLIM = "iljtfrI.,:;!'|()- ";
+const widthOf = (text, size) => [...text].reduce((n, c) => n + (c > '\u2000' ? 1.2 : WIDE.includes(c) ? 0.88 : SLIM.includes(c) ? 0.34 : c >= 'A' && c <= 'Z' ? 0.7 : 0.59), 0) * size;
+/** Bricht auf höchstens max Zeilen um und kürzt mit … (die Zeichenfläche kann das nicht selbst). */
+function wrap(text, size, width, max) {
+  const lines = [''];
+  for (const word of text.split(/\s+/)) {
+    const cur = lines[lines.length - 1];
+    const both = cur ? `${cur} ${word}` : word;
+    if (!cur || lines.length === max || widthOf(both, size) <= width) lines[lines.length - 1] = both; else lines.push(word);
+  }
+  const cut = lines.map((l) => {
+    if (widthOf(l, size) <= width) return l;
+    const c = [...l];
+    while (c.length && widthOf(`${c.join('')}…`, size) > width) c.pop();
+    return `${c.join('').trim()}…`;
+  });
+  return cut.filter((l, i) => !(l === '…' && i && cut[i - 1].endsWith('…')));
+}
+/** Grösste Schrift, bei der der ganze Text passt. rows(size): so viele Zeilen sind bei dieser Schriftgrösse erlaubt. */
+function fit(text, from, to, width, rows) {
+  for (let size = from; ; size -= 0.5) {
+    const lines = wrap(text, size, width, rows(size));
+    if (size <= to || lines.join(' ') === text) return { size, lines };
+  }
+}
+/** Plätze im Kreis, von oben gesehen gegen den Uhrzeigersinn: das nächste To-do kommt von links nach vorne. */
+function places(count, front) {
+  const n = Math.min(count, 7);
+  return Array.from({ length: n }, (_, k) => {
+    const w = n === 2 ? -1.75 * k : (-2 * Math.PI * k) / n;
+    return { at: (front + (k > n / 2 ? count - n + k : k)) % count, x: Math.sin(w), z: Math.cos(w), alpha: k === 0 ? 1 : k === 1 || k === n - 1 ? 0.6 : 0.3 };
+  }).sort((a, b) => a.z - b.z);
+}
+/** Nach oben heller, wie Licht auf Glas. */
+function sheen(c, x, y, w, h, radius) {
+  for (let part = 1; part > 0.25; part -= 0.05) {
+    const p = new Path(), r = Math.min(radius, (h * part) / 2);
+    p.addRoundedRect(new Rect(x, y, w, h * part), r, r);
+    c.addPath(p);
+    c.setFillColor(new Color('#ffffff', 0.017));
+    c.fillPath();
+  }
+}
+/** Leuchtende Kapsel mit dem Tagesstand in Prozent; sie füllt sich von links. */
+function percent(box, count) {
+  if (!count.total) return;
+  const share = (count.total - count.open) / count.total, w = 46, h = 19, m = 6;
+  const c = new DrawContext();
+  c.size = new Size(w + 2 * m, h + 2 * m);
+  c.opaque = false;
+  c.respectScreenScale = true;
+  const path = (width) => { const p = new Path(); p.addRoundedRect(new Rect(m, m, width, h), h / 2, h / 2); c.addPath(p); };
+  [[11, 0.07], [7.5, 0.13], [4.5, 0.26]].forEach(([width, a]) => { path(w); c.setStrokeColor(new Color('#ffffff', a)); c.setLineWidth(width); c.strokePath(); });
+  path(w); c.setFillColor(new Color(GLASS, 0.7)); c.fillPath();
+  if (share) { path(Math.max(h, w * share)); c.setFillColor(new Color('#ffffff', 0.34)); c.fillPath(); }
+  path(w); c.setStrokeColor(new Color('#ffffff', 1)); c.setLineWidth(1.5); c.strokePath();
+  c.setFont(Font.semiboldSystemFont(12));
+  c.setTextColor(SPACE.text);
+  c.setTextAlignedCenter();
+  // Ziffern sind 0.705 hoch und stehen 0.952 unter der Oberkante (San Francisco), daraus folgt die genaue Mitte.
+  c.drawTextInRect(`${Math.round(share * 100)}\u2009%`, new Rect(m, m + h / 2 - 12 * (0.952 - 0.705 / 2), w, h));
+  box.addImage(c.getImage()).imageSize = new Size(w + 2 * m, h + 2 * m);
+}
+/** Leuchtender Ring für den Sperrbildschirm: füllt sich im Uhrzeigersinn, in der Mitte steht der Tagesstand in Prozent. */
+function glowRing(box, count) {
+  const share = (count.total - count.open) / count.total, size = 34, mid = size / 2, r = 13;
+  const c = new DrawContext();
+  c.size = new Size(size, size);
+  c.opaque = false;
+  c.respectScreenScale = true;
+  const at = (part) => new Point(mid + r * Math.sin(2 * Math.PI * part), mid - r * Math.cos(2 * Math.PI * part));
+  const arc = (to, width, a) => {
+    const p = new Path(), n = Math.max(2, Math.ceil(72 * to));
+    p.move(at(0));
+    for (let k = 1; k <= n; k++) p.addLine(at((to * k) / n));
+    c.addPath(p);
+    c.setStrokeColor(new Color('#ffffff', a));
+    c.setLineWidth(width);
+    c.strokePath();
+  };
+  arc(1, 2.8, 0.25);
+  if (share) {
+    [[8, 0.09], [6, 0.16], [4.5, 0.3]].forEach(([width, a]) => arc(share, width, a));
+    arc(share, 2.8, 1);
+    // Runde Enden
+    c.setFillColor(new Color('#ffffff', 1));
+    for (const p of [at(0), at(share)]) c.fillEllipse(new Rect(p.x - 1.4, p.y - 1.4, 2.8, 2.8));
+  }
+  c.setFont(Font.semiboldSystemFont(8.5));
+  c.setTextColor(new Color('#ffffff', 1));
+  c.setTextAlignedCenter();
+  c.drawTextInRect(`${Math.round(share * 100)}\u2009%`, new Rect(0, mid - 8.5 * (0.952 - 0.705 / 2), size, 12));
+  box.addImage(c.getImage()).imageSize = new Size(size, size);
+}
+/** Leuchtendes Zeichen für den Sperrbildschirm: Haken im vollen Ring oder Mond mit Sternen. */
+function glowSign(box, done) {
+  const size = 42, mid = size / 2, c = new DrawContext();
+  c.size = new Size(size, size);
+  c.opaque = false;
+  c.respectScreenScale = true;
+  const line = (pts) => { const p = new Path(); pts.forEach(([x, y], i) => (i ? p.addLine(new Point(x, y)) : p.move(new Point(x, y)))); return p; };
+  const stroke = (pts, width, a) => { c.addPath(line(pts)); c.setStrokeColor(new Color('#ffffff', a)); c.setLineWidth(width); c.strokePath(); };
+  const fill = (pts) => { c.addPath(line(pts)); c.setFillColor(new Color('#ffffff', 1)); c.fillPath(); };
+  const circle = (x, y, r, from = 0, to = 2 * Math.PI, n = 72) => Array.from({ length: n + 1 }, (_, i) => { const w = from + ((to - from) * i) / n; return [x + r * Math.cos(w), y + r * Math.sin(w)]; });
+  const HALO = [[8, 0.09], [6, 0.16], [4.5, 0.3]];
+  if (done) {
+    const ring = circle(mid, mid, 13), tick = [[mid - 5.5, mid + 0.5], [mid - 1.6, mid + 4.4], [mid + 6, mid - 4.4]];
+    HALO.forEach(([width, a]) => stroke(ring, width, a));
+    stroke(ring, 2.8, 1);
+    stroke(tick, 2.8, 1);
+    // Runde Enden wie beim Prozent-Ring
+    c.setFillColor(new Color('#ffffff', 1));
+    for (const [x, y] of tick) c.fillEllipse(new Rect(x - 1.4, y - 1.4, 2.8, 2.8));
+    for (let i = 0; i < 8; i++) { const w = (Math.PI * (i + 0.5)) / 4; stroke([[mid + 17.5 * Math.cos(w), mid + 17.5 * Math.sin(w)], [mid + 20 * Math.cos(w), mid + 20 * Math.sin(w)]], 1.6, 0.85); }
+  } else {
+    // Sichel: aussen ein Kreis, innen der Bogen eines zweiten, nach rechts oben verschobenen Kreises
+    const x = 19, y = 23, r = 12, d = 7.5, turn = -Math.PI / 5, far = 10.2, half = Math.acos((r * r + d * d - far * far) / (2 * r * d)), inner = Math.acos((far * far + d * d - r * r) / (2 * far * d));
+    const moon = [...circle(x, y, r, turn + half, turn + 2 * Math.PI - half), ...circle(x + d * Math.cos(turn), y + d * Math.sin(turn), far, turn - Math.PI + inner, turn - Math.PI - inner)];
+    HALO.forEach(([width, a]) => stroke(moon, width, a));
+    fill(moon);
+    for (const [sx, sy, s] of [[29.5, 15, 5], [36.5, 24.5, 3.2], [35, 7, 2.6]]) fill(Array.from({ length: 8 }, (_, i) => { const w = (Math.PI * i) / 4, q = i % 2 ? s * 0.3 : s; return [sx + q * Math.sin(w), sy - q * Math.cos(w)]; }));
+  }
+  box.addImage(c.getImage()).imageSize = new Size(size, size);
+}
+/** Karte aus Glas, deren Rand wie ein weisser LED-Streifen leuchtet. */
+function card(c, cx, cy, w, h, alpha, side, text, room) {
+  const radius = h * 0.3;
+  const path = (grow) => { const p = new Path(); p.addRoundedRect(new Rect(cx - w / 2 - grow, cy - h / 2 - grow, w + 2 * grow, h + 2 * grow), radius + grow, radius + grow); return p; };
+  const stroke = (width, a) => { c.addPath(path(0)); c.setStrokeColor(new Color('#ffffff', a * alpha)); c.setLineWidth(width); c.strokePath(); };
+  const fill = (grow, color, a) => { c.addPath(path(grow)); c.setFillColor(new Color(color, a)); c.fillPath(); };
+  [[20, 0.04], [15, 0.06], [11, 0.09], [7.5, 0.14], [4.5, 0.26]].forEach(([width, a]) => stroke(width, a));
+  if (side) fill(0, '#ffffff', 0.13 * alpha);
+  else {
+    // Durchscheinend: Bild und hintere Karten schimmern durch, der Text bleibt lesbar.
+    fill(0, GLASS, 0.72);
+    sheen(c, cx - w / 2 + 2, cy - h / 2 + 2, w - 4, h - 4, radius - 2);
+  }
+  stroke(side ? 1.2 : 2, 1);
+  if (!text) return;
+  const pad = side ? 10 : 8;
+  const { size, lines } = fit(text, side ? 11.5 : 15, 9, side ? room - pad : w - 2 * pad, (z) => (z < 12.5 ? 3 : 2)), line = size * 1.22;
+  c.setFont(side ? Font.mediumSystemFont(size) : Font.semiboldSystemFont(size));
+  c.setTextColor(new Color('#ffffff', side ? Math.min(1, alpha + 0.25) : 1));
+  if (!side) c.setTextAlignedCenter(); else if (side < 0) c.setTextAlignedLeft(); else c.setTextAlignedRight();
+  lines.forEach((l, i) => c.drawTextInRect(l, new Rect(cx - w / 2 + pad - (side > 0 ? 6 : side ? 0 : 3), cy - (lines.length * line) / 2 + i * line, w - 2 * pad + 6, line + 3)));
+}
+function carousel(names, front, small) {
+  const W = small ? 158 : 338, H = 112;
+  const c = new DrawContext();
+  c.size = new Size(W, H);
+  c.opaque = false;
+  c.respectScreenScale = true;
+  const cw = small ? 118 : 146, ch = 60, rx = small ? 24 : 97;
+  for (const p of places(names.length, front)) {
+    const k = 0.82 + 0.18 * p.z;
+    const side = p.z > 0.99 ? 0 : p.x < 0 ? -1 : 1;
+    // Weiter hinten liegende Karten schauen nur als leuchtender Rand hervor.
+    card(c, W / 2 + p.x * rx, 42 + 15 * p.z, cw * k, ch * k, p.alpha, side, side && (small || p.alpha < 0.6) ? '' : names[p.at], Math.abs(p.x) * rx + (cw * k) / 2 - cw / 2 - 5);
+  }
+  return c.getImage();
+}
+function build(family, { state, error, paired, image, view }) {
   const w = new ListWidget();
   const now = new Date();
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 1);
   w.refreshAfterDate = new Date(Math.min(+midnight, +now + 15 * 60000));
   const lock = family.startsWith('accessory');
-  if (!lock) w.backgroundColor = UI.bg;
+  if (!lock) { w.backgroundColor = SPACE.bg; if (image) w.backgroundImage = image; }
   if (!state) {
-    label(w, 'Heute', lock ? 13 : 17, lock ? null : UI.text, true);
+    label(w, 'Day One', lock ? 13 : 17, lock ? null : SPACE.text, true);
     const hint = !paired ? 'In Scriptable öffnen und verbinden' : error && error.status === 401 ? 'GitHub-Zugang erneuern' : error ? 'Keine Verbindung' : 'Öffne zuerst die App';
-    const t = label(w, hint, lock ? 12 : 14, lock ? null : UI.text2);
+    const t = label(w, hint, lock ? 12 : 14, lock ? null : SPACE.text2);
     t.lineLimit = 3;
     return w;
   }
@@ -529,57 +795,112 @@ function build(family, { state, error, paired }) {
   const items = dayItems(state, day);
   const sorted = [...items.main, ...items.rest];
   const list = [...sorted.filter((x) => !x.done), ...sorted.filter((x) => x.done)];
-  const view = { total: list.length, open: list.filter((x) => !x.done).length };
+  const count = { total: list.length, open: list.filter((x) => !x.done).length };
   const old = overdue(state, day).length;
-  const calm = view.total ? 'Fertig für heute.' : 'Nichts geplant.';
-  const nameOf = (x) => (x.kind === 'todo' ? x.item.text : x.item.name);
+  // Ist alles erledigt, bleibt das Widget auf dem Home-Bildschirm bewusst leer.
+  const calm = count.total ? '' : 'Nichts geplant.';
+  const nameOf = (x, max) => brief(x.kind === 'todo' ? x.item.text : x.item.name, max);
 
   if (family === 'accessoryInline') {
-    label(w, view.open ? `${view.open} offen · ${nameOf(list[0])}` : calm, 13);
+    label(w, count.open ? `${count.open} offen · ${nameOf(list[0])}` : calm || 'Alles geschafft', 13);
   } else if (family === 'accessoryCircular') {
     w.addAccessoryWidgetBackground = true;
-    ring(w, view, 52, true);
+    ring(w, count, 52, true);
   } else if (family === 'accessoryRectangular') {
     const open = list.filter((x) => !x.done);
-    if (!open.length) label(w, calm, 15, null, true);
-    open.slice(0, 3).forEach((x, i) => label(w, i === 2 && open.length > 3 ? `+ ${open.length - 2} weitere` : `○ ${nameOf(x)}`, 14, null, i === 0));
+    w.addAccessoryWidgetBackground = true;
+    if (!open.length) {
+      const main = fit(count.total ? 'Alles geschafft' : 'Nichts geplant', 17, 13, 100, () => 2);
+      const under = fit(old ? `${old} von früher offen` : count.total ? `${count.total} von ${count.total} erledigt` : 'Geniess den Tag', 11.5, 9, 100, () => 1);
+      const all = w.addStack();
+      all.centerAlignContent();
+      const left = all.addStack();
+      left.layoutVertically();
+      const t = label(left, main.lines.join('\n'), main.size, null, true);
+      t.lineLimit = 2;
+      t.minimumScaleFactor = 0.8;
+      left.addSpacer(3);
+      const b = label(left, under.lines.join('\n'), under.size);
+      b.textOpacity = 0.6;
+      b.lineLimit = 1;
+      b.minimumScaleFactor = 0.8;
+      all.addSpacer(2);
+      all.addSpacer();
+      glowSign(all, !!count.total);
+    } else {
+      const i = nextIndex('sperre', open.map((x) => `${x.kind}|${x.item.id}`));
+      // Das aktuelle To-do hat immer Vorrang: bis 50 Zeichen, mehr Zeilen und grössere Schrift als das vorherige darunter.
+      // Beide werden hier umgebrochen, damit der Ring rechts immer seinen Platz behält.
+      const main = fit(nameOf(open[i], 50), 17, 10, 105, (z) => (z > 14 ? 2 : z > 11 ? 3 : 4));
+      const before = open.length > 1 ? `→ ${nameOf(open[(i + open.length - 1) % open.length], 20)}` : '';
+      const small = Math.min(11.5, main.size - 1.5), under = fit(before, small, Math.min(9, small), 105, () => 1);
+      const all = w.addStack();
+      all.centerAlignContent();
+      const left = all.addStack();
+      left.layoutVertically();
+      const t = label(left, main.lines.join('\n'), main.size, null, true);
+      t.lineLimit = main.lines.length;
+      t.minimumScaleFactor = 0.8;
+      if (before) {
+        // Darunter klein und halb durchsichtig das To-do, das vorher oben stand.
+        left.addSpacer(3);
+        const b = label(left, under.lines.join('\n'), under.size);
+        b.textOpacity = 0.5;
+        b.lineLimit = 1;
+        b.minimumScaleFactor = 0.8;
+      }
+      all.addSpacer(2);
+      all.addSpacer();
+      const right = all.addStack();
+      right.layoutVertically();
+      right.centerAlignContent();
+      glowRing(right, count);
+      const at = label(right, `${i + 1}/${open.length}`, 9.5, null, true);
+      at.lineLimit = 1;
+      at.textOpacity = 0.8;
+    }
   } else {
     const warn = error && (error.status === 401 || error.status === 403) ? 'GitHub-Zugang erneuern' : old ? `${old} von früher offen` : '';
-    const rows = (box, max) => {
-      if (!list.length) label(box, calm, 15, UI.text2);
-      list.slice(0, max).forEach((x, i) => { if (i) box.addSpacer(family === 'large' ? 11 : 8); row(box, x, state, day, family !== 'small'); });
-    };
-    if (family === 'medium') {
-      w.setPadding(14, 16, 14, 16);
-      const h = w.addStack();
-      h.centerAlignContent();
-      const left = h.addStack();
-      left.layoutVertically();
-      left.size = new Size(72, 0);
-      label(left, 'Heute', 17, UI.text, true);
-      left.addSpacer(10);
-      ring(left, view, 58);
-      if (warn) { left.addSpacer(8); const t = label(left, warn, 11, UI.text2); t.lineLimit = 2; }
-      h.addSpacer(12);
-      const right = h.addStack();
-      right.layoutVertically();
-      rows(right, 4);
-    } else {
-      const small = family === 'small';
-      w.setPadding(14, 14, 14, 14);
-      const h = w.addStack();
-      h.centerAlignContent();
-      label(h, 'Heute', small ? 17 : 24, UI.text, true);
-      h.addSpacer();
-      if (small) label(h, view.total && !view.open ? '✓' : String(view.open), 17, view.open ? UI.blue : UI.green, true);
-      else ring(h, view, 44);
-      w.addSpacer(small ? 10 : 14);
-      const body = w.addStack();
-      body.layoutVertically();
-      rows(body, small ? 3 : 8);
-      w.addSpacer();
-      if (warn && !small) label(w, warn, 12, UI.text2);
+    const small = family === 'small', large = family === 'large';
+    const pad = small ? 14 : 16;
+    w.setPadding(0, 0, 0, 0);
+    const root = w.addStack();
+    root.layoutVertically();
+    // Umschalten geht nur, wo Scriptable das Antippen im Widget kennt (iOS 17). Sonst und im grossen Widget steht immer die Liste.
+    const canTap = !large && typeof root.setAction === 'function';
+    const showList = !canTap || openList(view, family);
+    if (canTap) {
+      // Die ganze Fläche wechselt die Ansicht, die To-dos darin haben Vorrang. Ganz durchsichtige Flächen nehmen kein Antippen an.
+      root.size = new Size(small ? 158 : 338, 158);
+      root.backgroundColor = new Color('#05070f', 0.02);
+      root.setAction(showList ? 'Karussell zeigen' : 'Liste zum Abhaken zeigen', { id: showList ? 'ansicht|karussell' : 'ansicht|liste' });
     }
+    root.setPadding(8, 0, 0, 0);
+    const h = root.addStack();
+    h.setPadding(0, pad, 0, pad);
+    h.centerAlignContent();
+    label(h, 'Day One', large ? 24 : 17, SPACE.text, true);
+    if (warn && !small) { h.addSpacer(8); label(h, warn, 11, SPACE.text2); }
+    h.addSpacer();
+    percent(h, count);
+    const open = list.filter((x) => !x.done);
+    if (showList) {
+      root.addSpacer(large ? 10 : 3);
+      const body = root.addStack();
+      body.addSpacer(pad);
+      const box = body.addStack();
+      box.layoutVertically();
+      if (!large) box.size = new Size(small ? 130 : 306, 0);
+      body.addSpacer(pad);
+      if (!list.length) label(box, calm, 15, SPACE.text2);
+      list.slice(0, small ? 3 : large ? 8 : 4).forEach((x, i) => { if (i) box.addSpacer(large ? 11 : 6); row(box, x, state, day, !small, small); });
+    } else {
+      root.addSpacer();
+      const front = open.length ? nextIndex(`karussell-${family}`, open.map((x) => `${x.kind}|${x.item.id}`)) : 0;
+      const img = root.addImage(carousel(open.length ? open.map((x) => nameOf(x)) : calm ? [calm] : [], front, small));
+      img.imageSize = new Size(small ? 158 : 338, 112);
+    }
+    if (showList) root.addSpacer();
   }
   return w;
 }
@@ -593,7 +914,7 @@ async function ask(title, message, actions, cancel) {
   return a.presentAlert();
 }
 async function pair() {
-  if (await ask('Heute verbinden', 'Kopiere zuerst in der App „Heute“ den Kopplungscode. Tippe dann auf Einfügen und erlaube das Einsetzen.', ['Einfügen'], 'Abbrechen') !== 0) return null;
+  if (await ask('Day One verbinden', 'Kopiere zuerst in der App „Day One“ den Kopplungscode. Tippe dann auf Einfügen und erlaube das Einsetzen.', ['Einfügen'], 'Abbrechen') !== 0) return null;
   try {
     const cfg = readCode(Pasteboard.paste());
     if (fm.fileExists(FILE)) fm.remove(FILE);
@@ -601,7 +922,7 @@ async function pair() {
     Pasteboard.copy('');
     return cfg;
   } catch (e) {
-    await ask('Das hat nicht geklappt', 'In der Zwischenablage liegt kein Kopplungscode. Kopiere ihn in der App „Heute“ und starte das Skript nochmals.', ['OK']);
+    await ask('Das hat nicht geklappt', 'In der Zwischenablage liegt kein Kopplungscode. Kopiere ihn in der App „Day One“ und starte das Skript nochmals.', ['OK']);
     return null;
   }
 }
@@ -610,15 +931,22 @@ async function main() {
   const inWidget = config.runsInWidget || config.runsInAccessoryWidget;
   const tap = args.widgetAction ? args.widgetAction.id : (args.queryParameters || {}).tick;
   if (!inWidget && !tap) {
-    const choice = cfg ? await ask('Heute', 'Das Widget ist verbunden.', ['Vorschau', 'Neu verbinden'], 'Schliessen') : 1;
-    if (choice === -1) return;
-    if (choice === 1) cfg = await pair();
+    const own = fm.fileExists(ownFile('medium'));
+    const menu = ['Vorschau', 'Eigenes Hintergrundbild', ...(own ? ['Wieder Nacht-Skyline'] : []), 'Neu verbinden'];
+    const choice = cfg ? menu[await ask('Day One', 'Das Widget ist verbunden.', menu, 'Schliessen')] : 'Neu verbinden';
+    if (!choice) return;
+    if (choice === 'Eigenes Hintergrundbild') await chooseBackground();
+    if (choice === 'Wieder Nacht-Skyline') Object.keys(SIZES).forEach((f) => { if (fm.fileExists(ownFile(f))) fm.remove(ownFile(f)); });
+    if (choice === 'Neu verbinden') cfg = await pair();
     if (!cfg) return;
   }
   const local = loadLocal();
-  if (cfg && tap) tick(local, tap);
-  const result = cfg ? await refresh(cfg, local) : { state: null, error: null };
-  const w = build(config.widgetFamily || 'medium', { ...result, paired: !!cfg });
+  const view = /^ansicht\|(\w+)$/.exec(tap || '');
+  if (cfg && tap && !view) tick(local, tap);
+  const result = cfg ? await refresh(cfg, local, !!view) : { state: null, error: null };
+  const family = config.widgetFamily || 'medium';
+  const image = cfg && !family.startsWith('accessory') ? await backdrop(cfg, ['small', 'large'].includes(family) ? family : 'medium') : null;
+  const w = build(family, { ...result, paired: !!cfg, image, view: view ? view[1] : tap ? 'liste' : null });
   if (inWidget) Script.setWidget(w);
   else await w.presentMedium();
 }

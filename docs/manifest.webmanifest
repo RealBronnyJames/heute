@@ -1,6 +1,6 @@
 {
-  "name": "Heute",
-  "short_name": "Heute",
+  "name": "Day One",
+  "short_name": "Day One",
   "description": "Tägliche To-dos und Routinen, ohne Ablenkung.",
   "lang": "de",
   "start_url": "./",

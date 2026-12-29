@@ -4,7 +4,9 @@ import * as X from './stats.js';
 import * as P from './plan.js';
 import { S, commit, save, uid, goalById, colorOf } from './store.js';
 import { el, icon, fmt, short, toast, sheet, field, minutesField, DUR_ERR, toggle, segment, dayPicker, deleteButton, errorLine, row, choose, DAYS } from './ui.js';
-import { scene, TRIPS } from './journey.js';
+import { TRIPS, worldLine } from './journey.js';
+import { paper, openFilm } from './film.js';
+import { album, MAX_DAYS, pictures } from './welten/plan.js';
 import { flowTemplate } from './today.js';
 
 const st = () => S.state;
@@ -92,24 +94,46 @@ export function routineSheet(r, goalId = null, preset = {}) {
 
 /* ---------- Ziele ---------- */
 const NAMES = { blue: 'Blau', orange: 'Orange', green: 'Grün', purple: 'Violett', pink: 'Pink', teal: 'Türkis', goals: 'Zielscheibe', sport: 'Sport', book: 'Buch', money: 'Geld', heart: 'Herz', moon: 'Mond', leaf: 'Blatt', pencil: 'Stift', music: 'Musik', work: 'Arbeit', star: 'Stern', home: 'Zuhause' };
-const FITTING = { sport: 'mountain', book: 'tree', pencil: 'tree', work: 'tree', money: 'city', home: 'city', heart: 'island', leaf: 'island', moon: 'island', music: 'route' };
+const FITTING = { sport: 'mountain', book: 'rocket', pencil: 'egg', work: 'city', money: 'truck', home: 'city', heart: 'island', leaf: 'tree', moon: 'sea', music: 'band', star: 'rocket' };
+const SPANS = [[7, '1 Woche'], [14, '2 Wochen'], [30, '1 Monat'], [90, '3 Monate'], [180, '6 Monate'], [0, 'Bis Datum']];
+const COVER = { mountain: 12, island: 29, rocket: 12, tree: 29, egg: 8, city: 27, sea: 12, truck: 28, band: 16 };
+const preview = (m) => album(m, 180)[COVER[m]];
+/** Dauer des Ziels. value() liefert Tage oder null, wenn das Datum nicht passt. */
+function spanPicker(from, days) {
+  let v = SPANS.some(([n]) => n === days) ? days : 0;
+  const date = field('Letzter Tag', L.addDays(from, days - 1), '', { type: 'date', min: S.today, max: L.addDays(from, MAX_DAYS - 1) }), info = el('p', { cls: 'small' }), box = el('section', { cls: 'card gap' }, date.node);
+  const count = (d) => Math.round((Date.parse(`${d}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 864e5) + 1;
+  const value = () => { if (v) return v; const d = date.input.value; return d && d >= S.today && count(d) <= MAX_DAYS ? count(d) : null; };
+  const say = () => { box.hidden = v !== 0; const n = value(); info.textContent = n ? `Du bekommst ${plural(n > 180 ? album('mountain', n).length : pictures(n), 'Bild', 'Bilder')}, spätestens alle 4 Tage ein neues.` : 'Wähle ein Datum ab heute, höchstens zwei Jahre nach dem Start.'; };
+  date.input.addEventListener('input', say);
+  say();
+  return { value, node: el('div', {}, el('h2', {}, 'Wie lange dauert dein Ziel?'), segment('Dauer', SPANS, v, (n) => { v = n; say(); }, 'spans'), box, info) };
+}
+/** Neue oder geänderte Reise. Eine andere Dauer spielt gesehene Bilder nicht noch einmal ab. */
+function planned(old, motif, days) {
+  if (old?.motif !== motif) return { motif, place: '', from: S.today, days, seen: 0 };
+  if (old.days === days) return old;
+  const next = { ...old, days, from: old.from ?? S.today }, w = X.worldOf({ journey: { ...next, seen: 1e6 } }, S.today);
+  return { ...next, seen: Math.min(w.due, w.total - 1) };
+}
 export function motifPicker(value, onChange, none = true) {
-  const box = el('div', { cls: 'motifs', role: 'group', 'aria-label': 'Landschaft' });
+  const box = el('div', { cls: 'motifs', role: 'group', 'aria-label': 'Welt' });
   box.append(...[...Object.keys(TRIPS), ...(none ? [null] : [])].map((m) => el('button', { type: 'button', 'aria-pressed': String(m === value), onclick: (e) => {
     for (const b of box.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
     onChange(m);
-  } }, m ? scene(m, 45, { label: '' }) : el('span', { cls: 'nomotif' }, icon('close')), el('span', {}, m ? TRIPS[m].name : 'Keine Reise'))));
+  } }, m ? paper(preview(m), '') : el('span', { cls: 'nomotif' }, icon('close')), el('span', {}, m ? TRIPS[m].name : 'Keine Reise'))));
   return box;
 }
 export function goalSheet(g) {
   const name = field('Ziel', g?.name, 'z. B. Fit werden', { max: 80 }), why = field('Warum ist es dir wichtig?', g?.why, 'z. B. Mehr Energie im Alltag');
   const message = field('Nachricht an dein zukünftiges Ich', g?.message, 'Was möchtest du dir sagen, wenn es stockt?', { max: 400 });
-  const place = field('Land der Reise', g?.journey?.place, 'z. B. Brasilien', { max: 40 });
   const err = errorLine();
   let color = g?.color ?? L.freeColor(st()), ic = g?.icon ?? 'goals', motif = g ? g.journey?.motif ?? null : 'mountain', chosen = !!g;
+  const span = spanPicker(g?.journey?.from ?? S.today, g?.journey?.days ?? X.DEFAULT_DAYS);
   const icons = el('div', { role: 'group', 'aria-label': 'Symbol' }), colors = el('div', { cls: 'picks', role: 'group', 'aria-label': 'Farbe' });
-  const land = el('section', { cls: 'card gap' }, place.node), motifs = el('div');
-  const drawMotifs = () => { motifs.replaceChildren(motifPicker(motif, (m) => { motif = m; chosen = true; land.hidden = m !== 'route'; })); land.hidden = motif !== 'route'; };
+  const motifs = el('div');
+  const drawMotifs = () => { motifs.replaceChildren(motifPicker(motif, (m) => { motif = m; chosen = true; fit(); })); fit(); };
+  const fit = () => { span.node.hidden = !motif; };
   const mark = () => {
     icons.className = `picks ${color}`;
     for (const b of icons.children) b.setAttribute('aria-pressed', String(b.dataset.v === ic));
@@ -125,13 +149,15 @@ export function goalSheet(g) {
     el('section', { cls: 'card' }, name.node, why.node), err,
     !g && el('div', { cls: 'chips' }, ideas.map(([t, i]) => el('button', { type: 'button', onclick: () => { name.input.value = t; setIcon(i); } }, t))),
     el('h2', {}, 'Symbol'), icons, el('h2', {}, 'Farbe'), colors,
-    st().settings.journeys && [el('h2', {}, 'Reise'), motifs, land],
+    st().settings.journeys && [el('h2', {}, 'Welt'), motifs, span.node],
     el('h2', {}, 'Für später'), el('section', { cls: 'card' }, message.node), el('p', { cls: 'small' }, 'Sie erscheint gelegentlich hier beim Ziel, wenn du mehrmals ausgesetzt hast. Nie im Widget.'),
     g && [deleteButton('Ziel löschen', () => { L.removeGoal(st(), g.id); commit(); s.close(); }), el('p', { cls: 'small' }, 'Die Routinen dieses Ziels bleiben bestehen.')],
   ], { cancel: true, action: 'Sichern', onAction: () => {
     const v = name.input.value.trim();
     if (!v) { err.textContent = 'Gib deinem Ziel einen Namen.'; name.input.focus(); return false; }
-    const journey = !st().settings.journeys ? g?.journey ?? null : motif ? { from: null, ...g?.journey, motif, place: place.input.value.trim() } : null;
+    const on = st().settings.journeys, days = span.value();
+    if (on && motif && !days) { err.textContent = 'Wähle für die Dauer ein Datum ab heute.'; err.scrollIntoView({ block: 'center' }); return false; }
+    const journey = !on ? g?.journey ?? null : motif ? planned(g?.journey, motif, days) : null;
     const data = { name: v, why: why.input.value.trim(), message: message.input.value.trim(), color, icon: ic, journey };
     if (g) Object.assign(g, data);
     else { st().goals.push({ id: uid(), msgDay: null, ...data }); S.tab = 'goals'; }
@@ -139,19 +165,24 @@ export function goalSheet(g) {
   } });
   if (!g) name.input.focus();
 }
-/** Reise mit Meilensteinen, aktuellem Standort und nächster Etappe. */
+/** Papierwelt mit allen bisher gezeigten Bildern. Was noch kommt, bleibt eine Überraschung. */
+function worldPage(g, w, days) {
+  const seen = w.list.slice(0, w.seen), left = w.total - w.seen;
+  const play = (from, to) => openFilm(seen.slice(from, to).map((pic, i) => ({ pic, prev: pic.before ? seen[from + i - 1] : null, goal: g.name, color: g.color, sub: `Bild ${from + i + 1} von ${w.total}, Tag ${pic.day}` })), { free: true });
+  return [
+    el('div', { cls: 'bigscene' }, paper(w.pic)),
+    el('p', { cls: 'lead' }, el('b', {}, w.pic.title), ` · ${worldLine(w, S.today)} ${plural(days, 'aktiver Tag', 'aktive Tage')} bisher.`),
+    seen.length > 0 && el('button', { cls: 'btn', onclick: () => play(0) }, 'Meine Reise abspielen'),
+    el('h2', {}, 'Bisherige Bilder'), el('div', { cls: 'album' }, seen.map((pic, i) => el('button', { 'aria-label': `${pic.title} ansehen`, onclick: () => play(i, i + 1) }, paper(pic, '')))),
+    left > 0 && el('p', { cls: 'small' }, `${left === 1 ? 'Eine Überraschung wartet' : `${left} Überraschungen warten`} noch, die letzte am ${short(w.end)}.`),
+    w.done && el('button', { cls: 'btn', onclick: () => nextTrip(g, w.end) }, 'Neue Reise starten'),
+    el('section', { cls: 'card gap' }, row('Investierte Zeit', time(X.goalTime(st(), g.id)), () => goalTimes(g)), row('Ziel bearbeiten', 'Welt, Dauer, Warum und Nachricht', () => goalSheet(g))),
+  ];
+}
 export function journeySheet(g) {
   const s = sheet(g.name, () => {
     if (!st().goals.includes(g) || !g.journey) { queueMicrotask(() => s.close()); return []; }
-    const j = X.journeyOf(st(), g), trip = TRIPS[g.journey.motif];
-    return [
-      el('div', { cls: 'bigscene' }, scene(g.journey.motif, j.days, { place: g.journey.place, label: `${trip.name}: ${plural(j.days, 'aktiver Tag', 'aktive Tage')}` })),
-      el('p', { cls: 'lead' }, el('b', {}, plural(j.days, 'aktiver Tag', 'aktive Tage')), j.next ? ` · noch ${j.left} bis «${trip.steps[j.stage]}»` : ' · Reise geschafft'),
-      el('ol', { cls: `card steps ${g.color}` }, trip.steps.map((name, i) => el('li', { cls: j.reached[i] ? 'on' : i === j.stage ? 'next' : '' }, el('i', {}, j.reached[i] ? icon('check') : String(X.STAGES[i])), el('span', {}, name, el('small', {}, j.reached[i] ? `Erreicht am ${short(j.reached[i])}` : i === j.stage ? `Als Nächstes, noch ${plural(j.left, 'aktiver Tag', 'aktive Tage')}` : `Nach ${X.STAGES[i]} aktiven Tagen`))))),
-      el('p', { cls: 'small' }, 'Ein Tag mit mindestens einer geschafften Routine zählt. Auch die Kurzversion bringt dich weiter, und Lücken nehmen dir nichts weg.'),
-      j.next === null && el('button', { cls: 'btn', onclick: () => nextTrip(g, j) }, 'Neue Reise starten'),
-      el('section', { cls: 'card gap' }, row('Investierte Zeit', time(X.goalTime(st(), g.id)), () => goalTimes(g)), row('Ziel bearbeiten', 'Motiv, Warum und Nachricht', () => goalSheet(g))),
-    ];
+    return worldPage(g, X.worldOf(g, S.today), X.journeyDays(st(), g));
   });
 }
 function goalTimes(g) {
@@ -160,12 +191,14 @@ function goalTimes(g) {
   sheet('Investierte Zeit', [el('p', { cls: 'lead' }, el('b', {}, time(all)), ` für «${g.name}»`), all > 0 && el('ul', { cls: 'card' }, [...list, ...(rest > 0 ? [{ name: 'Einzelne To-dos', ms: rest }] : [])].map((x) => el('li', { cls: 'row plain' }, el('span', { cls: 'name' }, x.name), el('span', { cls: 'amount' }, time(x.ms))))),
     el('p', { cls: 'small' }, 'Gezählt werden gemessene Fokuszeit und von dir bestätigte Angaben. Geschätzte Dauern zählen nicht.')]);
 }
-function nextTrip(g, j) {
+function nextTrip(g, end) {
   let motif = Object.keys(TRIPS).find((m) => m !== g.journey.motif);
-  const place = field('Land der Reise', '', 'nur für die Reiseroute', { max: 40 });
-  sheet('Neue Reise', [el('p', { cls: 'lead' }, 'Die fertige Landschaft kommt in dein Erfolgsarchiv. Die neue Reise beginnt mit dem nächsten aktiven Tag.'), motifPicker(motif, (m) => { motif = m; }, false), el('section', { cls: 'card gap' }, place.node)], { cancel: true, action: 'Starten', onAction: () => {
-    st().trips.push({ id: uid(), name: g.name, motif: g.journey.motif, place: g.journey.place, to: j.reached[3] });
-    g.journey = { motif, from: L.addDays(j.reached[3], 1), place: place.input.value.trim() };
+  const span = spanPicker(S.today, X.DEFAULT_DAYS);
+  sheet('Neue Reise', [el('p', { cls: 'lead' }, 'Die fertige Welt kommt in dein Erfolgsarchiv. Danach beginnt die neue Reise.'), motifPicker(motif, (m) => { motif = m; }, false), span.node], { cancel: true, action: 'Starten', onAction: () => {
+    const days = span.value();
+    if (!days) { toast('Wähle für die Dauer ein Datum ab heute'); return false; }
+    st().trips.push({ id: uid(), name: g.name, motif: g.journey.motif, place: g.journey.place, to: end });
+    g.journey = planned(null, motif, days);
     commit();
   } });
 }
@@ -235,7 +268,7 @@ export function archiveSheet() {
     return [
       st().settings.awards && [got.length > 0 && el('section', { cls: 'card' }, got.map(([k, d]) => el('div', { cls: 'award' }, el('span', { cls: 'medal' }, icon('star')), el('div', {}, el('b', {}, X.AWARDS[k][0]), el('p', {}, X.AWARDS[k][1]), el('small', {}, short(d)))))),
         el('p', { cls: 'small' }, !got.length ? 'Hier sammeln sich besondere Momente. Lass dich überraschen.' : hidden ? `${hidden} ${hidden === 1 ? 'Überraschung wartet' : 'Überraschungen warten'} noch.` : 'Du hast alle entdeckt.')],
-      st().trips.length > 0 && [el('h2', {}, 'Fertige Reisen'), st().trips.map((t) => el('figure', { cls: 'card done-trip' }, scene(t.motif, 100, { place: t.place }), el('figcaption', {}, el('b', {}, t.name), ` · ${TRIPS[t.motif].name}, ${short(t.to)}`)))],
+      st().trips.length > 0 && [el('h2', {}, 'Fertige Reisen'), st().trips.map((t) => el('figure', { cls: 'card done-trip' }, paper(album(t.motif, 180).at(-1)), el('figcaption', {}, el('b', {}, t.name), ` · ${TRIPS[t.motif].name}, ${short(t.to)}`)))],
       wins.length > 0 && [el('h2', {}, 'Geschaffte Challenges'), el('ul', { cls: 'card' }, wins.map(([w, c]) => el('li', { cls: 'row plain' }, el('div', { cls: 'body' }, el('span', { cls: 'name' }, c.text), el('p', { cls: 'hint' }, `Woche ab ${short(w)}`)))))],
     ];
   });
@@ -254,14 +287,14 @@ export function viewGoals() {
     el('header', {}, el('div', {}, el('p', {}, 'Wofür du es tust'), el('h1', {}, 'Ziele'))),
     challengeCard(),
     st().goals.map((g) => {
-      const j = X.journeyOf(st(), g), ms = X.goalTime(st(), g.id), trip = show.journeys && g.journey;
+      const ms = X.goalTime(st(), g.id), trip = show.journeys && g.journey, w = trip && X.worldOf(g, S.today);
       return el('section', { cls: `card goal ${g.color}` },
-        trip && el('button', { cls: 'trip', key: `j-${g.id}`, 'aria-label': `Reise zu ${g.name} ansehen`, onclick: () => journeySheet(g) }, scene(g.journey.motif, j.days, { place: g.journey.place }), el('span', {}, j.next ? `${plural(j.days, 'aktiver Tag', 'aktive Tage')} · noch ${j.left} bis «${TRIPS[g.journey.motif].steps[j.stage]}»` : 'Reise geschafft · neue starten')),
+        trip && el('button', { cls: 'trip', key: `j-${g.id}`, 'aria-label': `Reise zu ${g.name} ansehen`, onclick: () => journeySheet(g) }, paper(w.pic), el('span', {}, worldLine(w, S.today))),
         el('button', { cls: 'top', key: `g-${g.id}`, onclick: () => goalSheet(g) }, el('span', { cls: 'badge' }, icon(g.icon)), el('span', {}, el('h3', {}, g.name), g.why && el('p', {}, g.why), ms >= 60000 && el('p', { cls: 'ms' }, `${time(ms)} investiert`))),
         messageFor(g),
         L.active(st()).filter((r) => r.goalId === g.id).map(routineLine),
         el('button', { cls: 'rt add2', 'aria-label': `Routine für ${g.name}`, onclick: () => routineSheet(null, g.id) }, icon('plus'), 'Routine'),
-        show.journeys && !g.journey && el('button', { cls: 'rt add2', onclick: () => { g.journey = { motif: FITTING[g.icon] ?? 'mountain', from: null, place: '' }; commit(); journeySheet(g); } }, icon('star'), 'Reise starten'));
+        show.journeys && !g.journey && el('button', { cls: 'rt add2', onclick: () => { g.journey = planned(null, FITTING[g.icon] ?? 'mountain', X.DEFAULT_DAYS); commit(); } }, icon('star'), 'Reise starten'));
     }),
     st().goals.length < L.MAX_GOALS ? el('button', { cls: 'btn soft', onclick: () => goalSheet() }, st().goals.length ? 'Weiteres Ziel' : 'Erstes Ziel anlegen') : el('p', { cls: 'note' }, 'Drei Ziele sind genug. So bleibt der Fokus.'),
     el('h2', {}, 'Routinen ohne Ziel'), el('section', { cls: 'card' }, loose.map(routineLine), el('button', { cls: 'rt add2', onclick: () => routineSheet(null, null) }, icon('plus'), 'Routine')),

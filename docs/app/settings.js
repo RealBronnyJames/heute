@@ -43,7 +43,7 @@ export function settingsSheet() {
     el('section', { cls: 'card' }, name.node),
     el('h2', {}, 'Darstellung'), segment('Darstellung', [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']], st().settings.theme, (v) => { st().settings.theme = v; apply.theme(); commit(); }),
     el('h2', {}, 'Was die App zeigt'),
-    el('section', { cls: 'card' }, flip('energy', 'Tagesform', 'Fragt einmal am Tag nach deiner Energie'), flip('journeys', 'Reisen', 'Landschaften, die mit deinen Zielen wachsen'), flip('awards', 'Auszeichnungen', 'Kleine Überraschungen bei Meilensteinen'), flip('challenges', 'Wochenchallenge', 'Ein freiwilliger Vorschlag am Wochenanfang'), flip('reviews', 'Wochenrückblick', 'Am Sonntag oder beim nächsten Öffnen'), flip('memories', 'Schöne Momente', 'Zeigt gelegentlich eine Notiz, die du mit einem Stern markiert hast')),
+    el('section', { cls: 'card' }, flip('energy', 'Tagesform', 'Fragt einmal am Tag nach deiner Energie'), flip('journeys', 'Reisen', 'Bilderwelten, die mit deinen Zielen wachsen'), flip('awards', 'Auszeichnungen', 'Kleine Überraschungen bei Meilensteinen'), flip('challenges', 'Wochenchallenge', 'Ein freiwilliger Vorschlag am Wochenanfang'), flip('reviews', 'Wochenrückblick', 'Am Sonntag oder beim nächsten Öffnen'), flip('memories', 'Schöne Momente', 'Zeigt gelegentlich eine Notiz, die du mit einem Stern markiert hast')),
     el('h2', {}, 'Widget'), el('section', { cls: 'card' }, el('button', { cls: 'rt link', onclick: () => { s.close(); widgetSheet(); } }, Sync.config() ? 'Widget verwalten' : 'Widget einrichten')),
     Sync.config() && Sync.status.text && el('p', { cls: Sync.status.error ? 'err' : 'small' }, Sync.status.text),
     el('h2', {}, 'Backup'), el('section', { cls: 'card' }, el('button', { cls: 'rt link', onclick: exportData }, 'Backup sichern'), el('button', { cls: 'rt link', onclick: () => file.click() }, 'Backup laden')), file, err, confirmBox,
@@ -51,7 +51,7 @@ export function settingsSheet() {
   ], { onClose: commit });
 }
 async function exportData() {
-  const f = new File([JSON.stringify(st(), null, 1)], `heute-backup-${S.today}.json`, { type: 'application/json' });
+  const f = new File([JSON.stringify(st(), null, 1)], `day-one-backup-${S.today}.json`, { type: 'application/json' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) {
     try { return await navigator.share({ files: [f] }); }
     catch (e) { if (e.name === 'AbortError') return; }
@@ -80,6 +80,9 @@ async function widgetSheet() {
     el('p', { cls: 'small' }, 'Danach das Skript in Scriptable einmal starten und auf Einfügen tippen. Den Code niemandem weitergeben.'),
     el('h2', {}, '3. Widget hinzufügen'),
     el('p', { cls: 'small' }, 'Füge auf dem Home- oder Sperrbildschirm ein Scriptable-Widget hinzu. Halte es gedrückt, tippe auf „Widget bearbeiten“ und wähle bei Script „Heute“.'),
+    el('h2', {}, '4. Skyline als Hintergrundbild'),
+    el('section', { cls: 'card' }, link('Bild öffnen', 'app/bild/sperrbildschirm.jpg')),
+    el('p', { cls: 'small' }, 'Halte das Bild gedrückt, sichere es in Fotos und wähle es dort als Hintergrundbild. Ein eigenes Foto für das Widget wählst du in Scriptable: Skript „Heute“ starten, dann „Eigenes Hintergrundbild“.'),
     deleteButton('Verbindung trennen', () => { Sync.disconnect(); s.close(); toast('Verbindung getrennt'); }),
   ]);
   script = await fetch('app/widget.js').then((r) => (r.ok ? r.text() : '')).catch(() => '');

@@ -1,9 +1,10 @@
 // Fokus: eine Sache auf dem ganzen Bildschirm. Der Timer rechnet mit gespeicherten Zeitpunkten und übersteht Neuladen und Hintergrund.
 import * as L from './logic.js';
-import { journeyOf, weekCount } from './stats.js';
+import { journeyDays, weekCount, worldOf } from './stats.js';
 import { S, commit, setDone, uid } from './store.js';
 import { el, svg, icon, fullscreen } from './ui.js';
-import { scene, TRIPS } from './journey.js';
+import { worldLine } from './journey.js';
+import { paper } from './film.js';
 import { say } from './plan.js';
 
 const KEY = 'heute.timer';
@@ -150,12 +151,11 @@ export function openFocus() {
     const lines = [];
     let art = null;
     if (goal && kind === 'routine' && whole) {
-      const j = journeyOf(S.state, goal);
-      if (goal.journey && S.state.settings.journeys) {
-        art = scene(goal.journey.motif, j.days, { place: goal.journey.place });
-        const steps = TRIPS[goal.journey.motif].steps;
-        lines.push(j.reached.includes(day) ? `Etappe erreicht: ${steps[j.reached.lastIndexOf(day)]}.` : j.next ? `Aktiver Tag ${j.days}. Noch ${j.left} bis «${steps[j.stage]}».` : `Aktiver Tag ${j.days}. Die Reise ist geschafft.`);
-      } else lines.push(`${j.days}. aktiver Tag für «${goal.name}».`);
+      const days = journeyDays(S.state, goal), w = S.state.settings.journeys && worldOf(goal, S.today);
+      if (w) {
+        art = paper(w.pic);
+        lines.push(`${days}. aktiver Tag. ${worldLine(w, S.today)}`);
+      } else lines.push(`${days}. aktiver Tag für «${goal.name}».`);
     }
     if (kind === 'routine' && whole) {
       const week = L.monday(S.today), n = weekCount(S.state, item, week, S.today);

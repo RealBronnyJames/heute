@@ -1,7 +1,6 @@
 // Auswertungen. Alles wird aus den Einträgen berechnet, nichts doppelt gespeichert.
 import { addDays, monday, isDue, mark, goalOn, dayItems, isPrio, currentDays, fullDur, active } from './logic.js';
-
-export const STAGES = [1, 7, 30, 100];
+import { album } from './welten/plan.js';
 
 const range = (from, to) => { const out = []; for (let d = from; d <= to; d = addDays(d, 1)) out.push(d); return out; };
 /** Fällige Termine. Der laufende Tag zählt erst, wenn die Einheit erledigt ist. */
@@ -41,11 +40,34 @@ export const routineStats = (s, r, today) => {
 /** Tage mit mindestens einer abgeschlossenen Routine des Ziels, aufsteigend. */
 export const activeDays = (s, goalId, from) => Object.keys(s.log)
   .filter((d) => (!from || d >= from) && s.routines.some((r) => s.log[d][r.id] && goalOn(r, d) === goalId)).sort();
-export const journeyOf = (s, g) => {
-  const days = activeDays(s, g.id, g.journey?.from);
-  const stage = STAGES.filter((n) => days.length >= n).length;
-  return { days: days.length, stage, next: STAGES[stage] ?? null, left: stage < 4 ? STAGES[stage] - days.length : 0, reached: STAGES.map((n) => days[n - 1] ?? null) };
+export const journeyDays = (s, g) => activeDays(s, g.id, g.journey?.from).length;
+
+const between = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 864e5);
+export const DEFAULT_DAYS = 90;
+/** Papierwelt eines Ziels: Sie richtet sich nach Kalendertagen, damit nie mehr als 4 Tage bis zum nächsten Bild vergehen. */
+export const worldOf = (g, today) => {
+  if (!g.journey) return null;
+  const from = g.journey.from ?? today, days = g.journey.days ?? DEFAULT_DAYS, list = album(g.journey.motif, days);
+  const day = Math.max(1, between(from, today) + 1), due = list.filter((p) => p.day <= day).length, seen = Math.min(g.journey.seen ?? 0, due);
+  const next = list[due] ?? null, end = addDays(from, days - 1);
+  return { list, from, days, day: Math.min(day, days), due, seen, total: list.length, pic: list[Math.max(0, seen - 1)], nextDay: next && addDays(from, next.day - 1), end, done: due === list.length && seen === due };
 };
+/** Ergänzt Beginn und Dauer bei Reisen aus älteren Fassungen. Liefert true, wenn sich etwas geändert hat. */
+export const startWorlds = (s, today) => {
+  let changed = false;
+  for (const g of s.goals) if (g.journey && (!g.journey.from || !g.journey.days)) {
+    const first = activeDays(s, g.id, addDays(today, -28))[0];
+    g.journey.from ??= first && first < today ? first : today;
+    g.journey.days ??= DEFAULT_DAYS;
+    changed = true;
+  }
+  return changed;
+};
+/** Fällige, noch nicht gezeigte Bilder aller Ziele. */
+export const newPictures = (s, today) => (s.settings.journeys ? s.goals : []).flatMap((g) => {
+  const w = worldOf(g, today);
+  return w ? w.list.slice(w.seen, w.due).map((pic, i) => ({ g, pic, no: w.seen + i + 1, total: w.total, day: pic.day, days: w.days, prev: pic.before ? w.list[w.seen + i - 1] : null })) : [];
+});
 
 export const weekCount = (s, r, week, today) => units(s, r, week, addDays(week, 6), today).filter((u) => u.mark).length;
 const firstDay = (s) => [...s.routines.map((r) => r.plan[0].from), ...Object.keys(s.log), ...s.todos.map((t) => t.done).filter(Boolean), ...s.sessions.map((x) => x.day)].sort()[0] ?? null;
@@ -69,12 +91,13 @@ export const weekStats = (s, week, today) => {
   const before = addDays(week, -7);
   return { ...part(week, to), running: end >= today, prev: first && first <= before ? part(before, addDays(to, -7)) : null };
 };
-/** Schönster Punkt der Woche: Etappe, Rekord oder als positiv markierte Notiz. */
+/** Schönster Punkt der Woche: neues Bild, Rekord oder als positiv markierte Notiz. */
 export const weekHighlight = (s, week, today) => {
   const inWeek = (d) => d && d >= week && d <= addDays(week, 6);
   if (s.settings.journeys) for (const g of s.goals.filter((x) => x.journey)) {
-    const i = journeyOf(s, g).reached.findLastIndex(inWeek);
-    if (i >= 0) return { kind: 'stage', goal: g, stage: i + 1 };
+    const w = worldOf(g, today);
+    const pic = w.list.slice(0, w.seen).findLast((p) => inWeek(addDays(w.from, p.day - 1)));
+    if (pic) return { kind: 'picture', goal: g, pic };
   }
   const rec = s.routines.map((r) => ({ r, ...streaks(s, r, today) })).filter((x) => x.best >= 3 && inWeek(x.bestDay)).sort((a, b) => b.best - a.best)[0];
   if (rec) return { kind: 'record', routine: rec.r, best: rec.best };

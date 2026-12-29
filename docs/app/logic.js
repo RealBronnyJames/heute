@@ -3,7 +3,7 @@ export const MAX_PRIO = 3;
 export const MAX_GOALS = 3;
 export const COLORS = ['blue', 'orange', 'green', 'purple', 'pink', 'teal'];
 export const GOAL_ICONS = ['goals', 'sport', 'book', 'money', 'heart', 'moon', 'leaf', 'pencil', 'music', 'work', 'star', 'home'];
-export const MOTIFS = ['mountain', 'tree', 'island', 'city', 'route'];
+export const MOTIFS = ['mountain', 'island', 'rocket', 'tree', 'egg', 'city', 'sea', 'truck', 'band'];
 export const SWITCHES = { energy: true, journeys: true, awards: true, challenges: true, reviews: true, memories: false };
 
 export const emptyState = () => ({
@@ -185,10 +185,12 @@ export const parseState = (input) => {
   const map = (x, f) => (x != null && (typeof x !== 'object' || Array.isArray(x)) ? fail() : Object.fromEntries(Object.entries(x ?? {}).map(([k, v]) => f(k, v))));
   const pick = (x, list, other) => (list.includes(x) ? x : other);
 
+  // Aus der früheren «Reiseroute» wird die Rakete.
+  const motif = (m) => (m === 'route' ? 'rocket' : pick(m, MOTIFS, MOTIFS[0]));
   const goals = must(raw.goals).map((g) => ({
     id: id(g.id), name: str(g.name), why: str(g.why), color: pick(g.color, COLORS, COLORS[0]), icon: pick(g.icon, GOAL_ICONS, GOAL_ICONS[0]),
     message: str(g.message), msgDay: opt(g.msgDay, day),
-    journey: g.journey ? { motif: pick(g.journey.motif, MOTIFS, MOTIFS[0]), from: opt(g.journey.from, day), place: str(g.journey.place) } : null,
+    journey: g.journey ? { motif: motif(g.journey.motif), from: opt(g.journey.from, day), place: str(g.journey.place), days: opt(g.journey.days, (x) => (Number.isInteger(x) && x >= 1 && x <= 730 ? x : fail())), seen: Number.isInteger(g.journey.seen) && g.journey.seen > 0 ? g.journey.seen : 0 } : null,
   }));
   if (goals.length > MAX_GOALS) fail();
   const goal = (x) => (goals.some((g) => g.id === x) ? x : null);
@@ -216,7 +218,7 @@ export const parseState = (input) => {
   }));
   const flows = arr(raw.flows).map((f) => ({ id: id(f.id), name: str(f.name), when: pick(f.when, ['morning', 'evening', ''], ''), ids: arr(f.ids).map(id).filter(known) }));
   const templates = arr(raw.templates).map((t) => ({ id: id(t.id), text: str(t.text), dur: mins(t.dur) }));
-  const trips = arr(raw.trips).map((t) => ({ id: id(t.id), name: str(t.name), motif: pick(t.motif, MOTIFS, MOTIFS[0]), place: str(t.place), to: day(t.to) }));
+  const trips = arr(raw.trips).map((t) => ({ id: id(t.id), name: str(t.name), motif: motif(t.motif), place: str(t.place), to: day(t.to) }));
   const ids = [...goals, ...routines, ...todos, ...flows, ...templates, ...sessions, ...trips].map((x) => x.id);
   if (new Set(ids).size !== ids.length) fail();
   const n = (x) => (Number.isFinite(x) && x >= 0 ? x : fail());
@@ -241,6 +243,42 @@ export const parseState = (input) => {
 
 /* ---------- Widget ---------- */
 /** Nur was das Widget braucht: keine Notizen, Begründungen, Nachrichten, Statistiken oder alten To-dos. */
+const FILLER = /^(bitte|noch|unbedingt|endlich|dann|auch|einfach|mal)$/i, ARTICLE = /^(der|die|das|den|dem|des|eine?|einen|einem|einer|meine?|meinen|meinem|meiner)$/i;
+const DANGLING = /^(&|und|oder|für|mit|von|vom|zu|zum|zur|im|in|ins|am|an|auf|bei|beim|bis|nach|vor|über|unter|aus|wegen|ohne|um)$/i;
+const ABBR = { und: '&', Minuten: 'Min.', Minute: 'Min.', Stunden: 'Std.', Stunde: 'Std.', Januar: 'Jan.', Februar: 'Feb.', August: 'Aug.', September: 'Sept.', Oktober: 'Okt.', November: 'Nov.', Dezember: 'Dez.' };
+/** Kürzt einen Namen für die Widgets auf höchstens max Zeichen: zuerst Nebensächliches weg, dann an einer Wortgrenze kürzen. */
+export function brief(text, max = 30) {
+  const s = shorten(text, max), first = text.trim()[0] ?? '';
+  return /[A-ZÄÖÜ]/.test(first) ? s[0].toUpperCase() + s.slice(1) : s;
+}
+function shorten(text, max) {
+  const len = (x) => [...x].length;
+  let s = text.trim().replace(/\s+/g, ' ');
+  if (len(s) <= max) return s;
+  s = s.replace(/ ?\([^)]*\)/g, '').trim() || s;
+  // Das letzte Wort und Zahlen wie «3 mal» bleiben immer stehen.
+  const without = (re) => s.split(' ').filter((w, i, all) => i === all.length - 1 || !re.test(w) || /^\d+$/.test(all[i - 1] ?? '')).join(' ');
+  for (const step of [() => without(FILLER), () => without(ARTICLE), () => s.split(' ').map((w) => (Object.hasOwn(ABBR, w) ? ABBR[w] : w)).join(' ')]) {
+    if (len(s) <= max) return s;
+    s = step();
+  }
+  if (len(s) <= max) return s;
+  const words = s.split(' '), last = words[words.length - 1];
+  const head = (room) => {
+    const out = [];
+    for (const w of words) { if (len([...out, w].join(' ')) > room) break; out.push(w); }
+    while (out.length > 1 && DANGLING.test(out[out.length - 1])) out.pop();
+    const a = out.join(' ').replace(/[,;:–-]+$/, '');
+    // Folgt ein sehr langes Wort, bliebe sonst fast nichts übrig: dann mitten im Wort kürzen.
+    return len(a) < room * 0.4 ? { a: [...s].slice(0, room).join('').trim(), cut: true } : { a };
+  };
+  // Im Deutschen steht die Tätigkeit oft am Schluss: «Geschenk … besorgen».
+  if (words.length > 2 && len(last) <= max / 2 && /^[a-zäöü]+(en|ern|eln)$/.test(last)) {
+    const { a, cut } = head(max - len(last) - 3);
+    return `${a}${cut ? '' : ' '}… ${last}`;
+  }
+  return `${head(max - 1).a}…`;
+}
 export const widgetView = (s, today) => ({
   v: 2,
   goals: s.goals.map((g) => ({ id: g.id, name: '', color: g.color })),

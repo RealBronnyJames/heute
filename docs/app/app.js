@@ -4,7 +4,7 @@ import * as X from './stats.js';
 import * as Sync from './sync.js';
 import { S, load, save, commit, setCommit, freshDay, isKey } from './store.js';
 import { $, el, icon, toast, refreshSheets, closeSheets } from './ui.js';
-import { TRIPS } from './journey.js';
+import { openFilm } from './film.js';
 import { viewToday, resetToday, nextSuggestion, startSuggestion } from './today.js';
 import { viewGoals } from './goals.js';
 import { viewCalendar, resetCalendar, setRedraw } from './calendar.js';
@@ -41,8 +41,6 @@ function celebrate(title, text) {
   clearTimeout(partyTimer);
   partyTimer = setTimeout(() => box.remove(), 5000);
 }
-let stages = {};
-const stageMap = () => Object.fromEntries(S.state.goals.filter((g) => g.journey).map((g) => [g.id, { n: X.journeyOf(S.state, g).stage, from: g.journey.from }]));
 function milestones() {
   const set = S.state.settings;
   if (set.awards) {
@@ -53,12 +51,22 @@ function milestones() {
       celebrate(title, fresh.length > 1 ? `${text} Dazu ${fresh.length === 2 ? 'kommt eine weitere Auszeichnung' : `kommen ${fresh.length - 1} weitere`} im Erfolgsarchiv.` : text);
     }
   }
-  const next = stageMap();
-  if (set.journeys && !document.querySelector('dialog.focus') && !$('#party')) for (const g of S.state.goals) {
-    const a = stages[g.id], b = next[g.id];
-    if (a && b && a.from === b.from && b.n > a.n) celebrate(TRIPS[g.journey.motif].steps[b.n - 1], `Neue Etappe bei «${g.name}» erreicht.`);
-  }
-  stages = next;
+}
+/** Neue Bilder zeigen sich von selbst: Die App wechselt zu den Zielen und spielt alle nacheinander ab. */
+function showPictures() {
+  if (document.hidden || typing() || document.querySelector('dialog') || $('#party')) return;
+  if (X.startWorlds(S.state, S.today)) save();
+  const list = X.newPictures(S.state, S.today);
+  if (!list.length) return;
+  S.tab = 'goals';
+  render();
+  scrollTo(0, 0);
+  openFilm(list.map((x) => ({ ...x, goal: x.g.name, color: x.g.color, sub: `Bild ${x.no} von ${x.total}, Tag ${x.day} von ${x.days}` })), {
+    end: 'Zu meinen Zielen',
+    // Jedes gezeigte Bild wird sofort gemerkt. Wer die App schliesst, sieht nur den Rest noch einmal.
+    onSeen: (x) => { const g = S.state.goals.find((y) => y.id === x.g.id); if (g?.journey && g.journey.seen < x.no) { g.journey.seen = x.no; save(); } },
+    onDone: render,
+  });
 }
 setCommit(() => { milestones(); Sync.schedule(); render(); notice(); });
 function notice() { if (S.notice) { toast(S.notice); S.notice = ''; } }
@@ -99,6 +107,7 @@ setInterval(() => {
   const live = $('#main .live'), t = timerInfo(), m = L.clock(new Date());
   if (live && t) live.textContent = t.over ? 'Die Zeit ist um.' : t.running ? `Noch ${t.face}` : live.textContent;
   // Einmal pro Minute neu, damit Termine rechtzeitig im Vorschlag erscheinen.
+  showPictures();
   if (m !== minute) { minute = m; if (S.tab === 'today' && !typing() && !document.querySelector('dialog') && !document.querySelector('[style*=translate]')) render(); }
 }, 1000);
 addEventListener('storage', (e) => {
@@ -115,13 +124,13 @@ if (S.migrated) { X.grantAwards(S.state, S.today); save(); }
 loadTimer();
 setFocusHooks({ next: nextSuggestion, start: startSuggestion, closed: () => render() });
 setRedraw(render);
-stages = stageMap();
 applyTheme();
 minute = L.clock(new Date());
 render();
 milestones();
 notice();
 if (timerInfo()?.running) openFocus();
+showPictures();
 Sync.start({ state: () => S.state, today: () => S.today, changed: commit });
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) {

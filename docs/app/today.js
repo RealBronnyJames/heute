@@ -4,7 +4,8 @@ import * as X from './stats.js';
 import * as P from './plan.js';
 import { S, commit, save, setDone, uid, nowTime, goalById, colorOf } from './store.js';
 import { el, svg, icon, fmt, long, toast, sheet, field, minutesField, DUR_ERR, toggle, segment, deleteButton, errorLine, row, choose } from './ui.js';
-import { sky, scene, TRIPS } from './journey.js';
+import { sky, worldLine } from './journey.js';
+import { paper } from './film.js';
 import { startFocus, startFlow, openFocus, timerInfo } from './focus.js';
 import { goalSheet, routineSheet } from './goals.js';
 import { reviewOffer } from './calendar.js';
@@ -416,7 +417,7 @@ const lastActive = () => [...Object.keys(st().log), ...st().todos.map((t) => t.d
 function dayDone(all) {
   const today = st().goals.map((g) => ({ g, on: st().routines.some((r) => L.goalOn(r, S.today) === g.id && L.mark(st(), S.today, r.id)) })).filter((x) => x.on);
   const trip = st().settings.journeys && (today.find((x) => x.g.journey)?.g ?? null);
-  const j = trip && X.journeyOf(st(), trip);
+  const w = trip && X.worldOf(trip, S.today);
   const ms = X.timeMs(st(), (x) => x.day === S.today);
   ui.full = true;
   ui.ring = 1;
@@ -424,7 +425,7 @@ function dayDone(all) {
     greeting(),
     el('section', { cls: 'hero full rest' }, sky(L.timeOfDay(new Date().getHours())), el('span', { cls: 'big' }, icon('check')), el('h2', {}, 'Fertig für heute.'),
       el('p', {}, `${all.length === 1 ? 'Eine Sache ist' : `${all.length} Dinge sind`} erledigt${ms >= 60000 ? `, davon ${P.say(Math.round(ms / 60000))} im Fokus` : ''}. Du kannst das Handy weglegen.`)),
-    trip && el('section', { cls: 'card tripline' }, scene(trip.journey.motif, j.days, { place: trip.journey.place }), el('p', {}, el('b', {}, trip.name), j.next ? `Aktiver Tag ${j.days}, noch ${j.left} bis «${TRIPS[trip.journey.motif].steps[j.stage]}».` : `Aktiver Tag ${j.days}. Die Reise ist geschafft.`)),
+    w && el('section', { cls: 'card tripline' }, paper(w.pic), el('p', {}, el('b', {}, trip.name), worldLine(w, S.today))),
     noteCard(S.today),
     el('button', { cls: 'btn', onclick: planTomorrow }, 'Morgen planen'),
     el('div', { cls: 'two' }, el('button', { cls: 'btn soft', onclick: () => { st().day.list = true; commit(); } }, 'Liste ansehen'), el('button', { cls: 'btn soft', onclick: () => { st().day.list = true; commit(); document.querySelector('[data-key="add-today"]')?.focus(); } }, 'Etwas ergänzen')),

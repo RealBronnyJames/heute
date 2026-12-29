@@ -4,7 +4,7 @@ import * as X from './stats.js';
 import * as P from './plan.js';
 import { S, commit } from './store.js';
 import { el, icon, fmt, long, toast, sheet, DAYS } from './ui.js';
-import { scene, TRIPS } from './journey.js';
+import { paper } from './film.js';
 import { addRow, todoRow, routineRow, noteCard, todoSheet } from './today.js';
 import { routineSheet } from './goals.js';
 import { settingsSheet } from './settings.js';
@@ -121,7 +121,7 @@ export function reviewSheet(week) {
     () => [el('h3', {}, 'Aufgaben und Fokus'), el('b', { cls: 'huge' }, String(w.todos)), el('p', {}, w.todos === 1 ? 'To-do erledigt' : 'To-dos erledigt'), w.prev && el('p', { cls: 'soft' }, `${diff(w.todos, w.prev.todos)}${same}`),
       el('p', {}, `${min(w.ms)} Fokuszeit`), w.prev && el('p', { cls: 'soft' }, `${diff(Math.round(w.ms / 60000), Math.round(w.prev.ms / 60000), P.say)}${same}`), w.goals.some((g) => g.ms) && el('ul', { cls: 'card' }, w.goals.map((g) => el('li', { cls: 'row plain' }, el('span', { cls: 'name' }, g.name), el('span', { cls: 'amount' }, min(g.ms)))))],
     () => [el('h3', {}, 'Das bleibt'), !high ? el('p', {}, 'Diese Woche gibt es keinen besonderen Meilenstein. Auch gewöhnliche Wochen bringen dich weiter.')
-      : high.kind === 'stage' ? [scene(high.goal.journey.motif, X.STAGES[high.stage - 1], { place: high.goal.journey.place }), el('p', {}, `«${TRIPS[high.goal.journey.motif].steps[high.stage - 1]}» erreicht bei «${high.goal.name}».`)]
+      : high.kind === 'picture' ? [paper(high.pic), el('p', {}, `«${high.pic.title}» bei «${high.goal.name}».`)]
         : high.kind === 'record' ? [el('b', { cls: 'huge' }, String(high.best)), el('p', {}, `Termine in Folge bei «${high.routine.name}». Das ist deine längste Serie.`)] : [el('blockquote', {}, el('small', {}, long(high.day)), high.text)]],
     () => [el('h3', {}, 'Für die nächste Woche'), tip ? [el('p', { cls: 'tip' }, tip.text), el('button', { cls: 'btn', onclick: () => take(false) }, tip.kind === 'keep' ? 'So beibehalten' : 'Übernehmen'), tip.kind !== 'keep' && el('button', { cls: 'btn soft', onclick: () => take(true) }, 'Bearbeiten'), el('button', { cls: 'btn soft', onclick: () => answer('dropped', 'Verworfen') }, 'Verwerfen')]
       : el('p', {}, 'Für einen begründeten Vorschlag gibt es noch zu wenige Einträge. Mach einfach weiter wie bisher.')],
