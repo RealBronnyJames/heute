@@ -600,11 +600,11 @@ function flipArea(box, width, height) {
   f.setAction('Karussell zeigen', { id: 'ansicht|karussell' });
   return f;
 }
-/** wide: Breite, wenn der Rest der Zeile umschaltet, sonst 0. */
-function row(box, x, state, day, tappable, small, pad, wide) {
+/** wide: Breite, wenn der Rest der Zeile umschaltet, sonst 0. high: Höhe der Zeile. */
+function row(box, x, state, day, tappable, small, pad, wide, high) {
   const line = box.addStack();
   line.centerAlignContent();
-  if (wide) line.size = new Size(wide, 27);
+  if (wide) line.size = new Size(wide, high);
   // Nur Kreis und Text haken ab. Der Rest der Zeile ist eine eigene Fläche daneben: Verschachtelt reagiert die äussere nicht.
   const s = line.addStack();
   s.centerAlignContent();
@@ -622,8 +622,9 @@ function row(box, x, state, day, tappable, small, pad, wide) {
   const t = label(s, lines.join('\n'), size, x.done ? SPACE.text2 : SPACE.text, x.prio && !x.done);
   t.lineLimit = two ? 2 : 1;
   t.minimumScaleFactor = 0.8;
-  if (wide) flipArea(line, 0, 27).addSpacer();
-  else line.addSpacer();
+  // Schmale Reste gehören zum To-do: iOS vergrössert kleine Flächen, sie würden sonst dem Text das Antippen wegnehmen.
+  if (wide && wide - pad - 29 - Math.max(...lines.map((l) => widthOf(l, size))) >= 60) flipArea(line, 0, high).addSpacer();
+  else (wide ? s : line).addSpacer();
   const id = [x.kind, x.item.id, day, x.done ? 0 : 1].join('|');
   if (typeof s.setAction === 'function') s.setAction(`${name} ${x.done ? 'wieder öffnen' : 'erledigt'}`, { id });
   else if (tappable) s.url = `scriptable:///run/${encodeURIComponent(Script.name())}?tick=${encodeURIComponent(id)}`;
@@ -883,6 +884,8 @@ function build(family, { state, error, paired, image, view }) {
     const canTap = !large && typeof root.setAction === 'function';
     const showList = !canTap || openList(view, family);
     const wide = small ? 158 : 338, flip = canTap && showList;
+    // Unter der letzten Zeile braucht die Umschaltfläche Abstand und Höhe, sonst fängt sie deren Antippen ab. Reicht der Platz nicht, werden die Zeilen höher.
+    const rows = Math.min(list.length || 1, small ? 3 : 4), rest = 116 - 27 * rows, high = rest < 35 ? Math.floor(116 / rows) : 27;
     if (canTap) root.size = new Size(wide, 158);
     if (canTap && !showList) {
       root.backgroundColor = new Color('#05070f', 0.02);
@@ -901,14 +904,14 @@ function build(family, { state, error, paired, image, view }) {
       const box = root.addStack();
       box.layoutVertically();
       if (!list.length) { const c = box.addStack(); c.setPadding(3, pad, 3, pad); label(c, calm, 15, SPACE.text2); }
-      list.slice(0, small ? 3 : large ? 8 : 4).forEach((x, i) => { if (i && large) box.addSpacer(5); row(box, x, state, day, !small, small, pad, flip ? wide : 0); });
+      list.slice(0, small ? 3 : large ? 8 : 4).forEach((x, i) => { if (i && large) box.addSpacer(5); row(box, x, state, day, !small, small, pad, flip ? wide : 0, high); });
     } else {
       root.addSpacer();
       const front = open.length ? nextIndex(`karussell-${family}`, open.map((x) => `${x.kind}|${x.item.id}`)) : 0;
       const img = root.addImage(carousel(open.length ? open.map((x) => nameOf(x)) : calm ? [calm] : [], front, small));
       img.imageSize = new Size(small ? 158 : 338, 112);
     }
-    if (flip) flipArea(root, wide, 0).addSpacer();
+    if (flip) { if (high === 27) { root.addSpacer(9); flipArea(root, wide, rest - 9).addSpacer(); } }
     else if (showList) root.addSpacer();
   }
   return w;
