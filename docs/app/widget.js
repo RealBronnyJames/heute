@@ -592,12 +592,23 @@ function ring(box, view, size, accessory) {
   r.centerAlignContent();
   label(r, text, Math.round(size * 0.36), accessory ? null : UI.text, true);
 }
-function row(box, x, state, day, tappable, small) {
+/** Freie Fläche, die beim Antippen das Karussell zeigt. Ganz durchsichtige Flächen nehmen kein Antippen an. */
+function flipArea(box, width, height) {
+  const f = box.addStack();
+  f.size = new Size(width, height);
+  f.backgroundColor = new Color('#05070f', 0.02);
+  f.setAction('Karussell zeigen', { id: 'ansicht|karussell' });
+  return f;
+}
+/** wide: Breite, wenn der Rest der Zeile umschaltet, sonst 0. */
+function row(box, x, state, day, tappable, small, pad, wide) {
   const line = box.addStack();
   line.centerAlignContent();
-  // Nur Kreis und Text haken ab; der Rest der Zeile gehört zur Fläche dahinter.
+  if (wide) line.size = new Size(wide, 27);
+  // Nur Kreis und Text haken ab. Der Rest der Zeile ist eine eigene Fläche daneben: Verschachtelt reagiert die äussere nicht.
   const s = line.addStack();
   s.centerAlignContent();
+  s.setPadding(3, pad, 3, 0);
   const sym = SFSymbol.named(x.done ? 'checkmark.circle.fill' : 'circle');
   sym.applyFont(Font.systemFont(20));
   const img = s.addImage(sym.image);
@@ -611,7 +622,8 @@ function row(box, x, state, day, tappable, small) {
   const t = label(s, lines.join('\n'), size, x.done ? SPACE.text2 : SPACE.text, x.prio && !x.done);
   t.lineLimit = two ? 2 : 1;
   t.minimumScaleFactor = 0.8;
-  line.addSpacer();
+  if (wide) flipArea(line, 0, 27).addSpacer();
+  else line.addSpacer();
   const id = [x.kind, x.item.id, day, x.done ? 0 : 1].join('|');
   if (typeof s.setAction === 'function') s.setAction(`${name} ${x.done ? 'wieder öffnen' : 'erledigt'}`, { id });
   else if (tappable) s.url = `scriptable:///run/${encodeURIComponent(Script.name())}?tick=${encodeURIComponent(id)}`;
@@ -870,15 +882,14 @@ function build(family, { state, error, paired, image, view }) {
     // Umschalten geht nur, wo Scriptable das Antippen im Widget kennt (iOS 17). Sonst und im grossen Widget steht immer die Liste.
     const canTap = !large && typeof root.setAction === 'function';
     const showList = !canTap || openList(view, family);
-    if (canTap) {
-      // Die ganze Fläche wechselt die Ansicht, die To-dos darin haben Vorrang. Ganz durchsichtige Flächen nehmen kein Antippen an.
-      root.size = new Size(small ? 158 : 338, 158);
+    const wide = small ? 158 : 338, flip = canTap && showList;
+    if (canTap) root.size = new Size(wide, 158);
+    if (canTap && !showList) {
       root.backgroundColor = new Color('#05070f', 0.02);
-      root.setAction(showList ? 'Karussell zeigen' : 'Liste zum Abhaken zeigen', { id: showList ? 'ansicht|karussell' : 'ansicht|liste' });
+      root.setAction('Liste zum Abhaken zeigen', { id: 'ansicht|liste' });
     }
-    root.setPadding(8, 0, 0, 0);
-    const h = root.addStack();
-    h.setPadding(0, pad, 0, pad);
+    const h = flip ? flipArea(root, wide, 39) : root.addStack();
+    h.setPadding(8, pad, 0, pad);
     h.centerAlignContent();
     label(h, 'Day One', large ? 24 : 17, SPACE.text, true);
     if (warn && !small) { h.addSpacer(8); label(h, warn, 11, SPACE.text2); }
@@ -887,21 +898,18 @@ function build(family, { state, error, paired, image, view }) {
     const open = list.filter((x) => !x.done);
     if (showList) {
       root.addSpacer(large ? 10 : 3);
-      const body = root.addStack();
-      body.addSpacer(pad);
-      const box = body.addStack();
+      const box = root.addStack();
       box.layoutVertically();
-      if (!large) box.size = new Size(small ? 130 : 306, 0);
-      body.addSpacer(pad);
-      if (!list.length) label(box, calm, 15, SPACE.text2);
-      list.slice(0, small ? 3 : large ? 8 : 4).forEach((x, i) => { if (i) box.addSpacer(large ? 11 : 6); row(box, x, state, day, !small, small); });
+      if (!list.length) { const c = box.addStack(); c.setPadding(3, pad, 3, pad); label(c, calm, 15, SPACE.text2); }
+      list.slice(0, small ? 3 : large ? 8 : 4).forEach((x, i) => { if (i && large) box.addSpacer(5); row(box, x, state, day, !small, small, pad, flip ? wide : 0); });
     } else {
       root.addSpacer();
       const front = open.length ? nextIndex(`karussell-${family}`, open.map((x) => `${x.kind}|${x.item.id}`)) : 0;
       const img = root.addImage(carousel(open.length ? open.map((x) => nameOf(x)) : calm ? [calm] : [], front, small));
       img.imageSize = new Size(small ? 158 : 338, 112);
     }
-    if (showList) root.addSpacer();
+    if (flip) flipArea(root, wide, 0).addSpacer();
+    else if (showList) root.addSpacer();
   }
   return w;
 }

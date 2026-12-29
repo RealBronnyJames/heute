@@ -133,6 +133,9 @@ if (timerInfo()?.running) openFocus();
 showPictures();
 Sync.start({ state: () => S.state, today: () => S.today, changed: commit });
 navigator.storage?.persist?.().catch(() => {});
+// Safari umrandet sonst den ersten Knopf jedes Fensters. Der Rahmen erscheint nur bei Bedienung mit der Tastatur.
+addEventListener('keydown', (e) => { if (e.key === 'Tab' || e.key.startsWith('Arrow')) document.documentElement.dataset.keys = ''; }, true);
+addEventListener('pointerdown', () => { delete document.documentElement.dataset.keys; }, true);
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then((r) => { reg = r; }).catch(() => {});

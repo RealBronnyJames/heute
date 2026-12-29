@@ -22,7 +22,7 @@ html { background: var(--bg); -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; overscroll-behavior-y: none; }
 button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; text-align: inherit; }
-:focus-visible { outline: 3px solid var(--tint); outline-offset: 2px; }
+:focus-visible { outline: none; } [data-keys] :focus-visible { outline: 3px solid var(--tint); outline-offset: 2px; }
 h1, h2, h3, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
 .blue { --c: var(--blue); } .orange { --c: var(--orange); } .green { --c: var(--green); } .gray { --c: var(--gray); }
