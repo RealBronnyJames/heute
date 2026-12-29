@@ -807,8 +807,9 @@ function build(family, { state, error, paired, image, view }) {
     w.addAccessoryWidgetBackground = true;
     ring(w, count, 52, true);
   } else if (family === 'accessoryRectangular') {
+    // Ganz durchsichtig: nur Schrift und Ring auf dem Hintergrundbild.
     const open = list.filter((x) => !x.done);
-    w.addAccessoryWidgetBackground = true;
+    w.addAccessoryWidgetBackground = false;
     if (!open.length) {
       const main = fit(count.total ? 'Alles geschafft' : 'Nichts geplant', 17, 13, 100, () => 2);
       const under = fit(old ? `${old} von früher offen` : count.total ? `${count.total} von ${count.total} erledigt` : 'Geniess den Tag', 11.5, 9, 100, () => 1);
